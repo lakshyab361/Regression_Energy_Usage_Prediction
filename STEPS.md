@@ -20,8 +20,8 @@ $$\text{RMSLE} = \sqrt{\frac{1}{n}\sum_{i=1}^{n}\left(\log(1+\hat{y}_i) - \log(1
 |---|------|--------|
 | 0 | Environment setup & data download | ✅ Done |
 | 1 | Load data memory-efficiently | ✅ Done |
-| 2 | Exploratory Data Analysis (EDA) | ⏳ Next |
-| 3 | Understand the metric (why `log1p`) | ⬜ To do |
+| 2 | Exploratory Data Analysis (EDA) | ✅ Done |
+| 3 | Understand the metric (why `log1p`) | ⏳ Next |
 | 4 | Baselines: mean predictor → linear regression | ⬜ To do |
 | 5 | Regularization: Ridge & Lasso, scaling, one-hot encoding | ⬜ To do |
 | 6 | Feature engineering: time features, weather merge | ⬜ To do |
@@ -120,10 +120,41 @@ Meter types: `0` = electricity, `1` = chilled water, `2` = steam, `3` = hot wate
 
 ---
 
-## Step 2 — Exploratory Data Analysis ⏳
+## Step 2 — Exploratory Data Analysis ✅
 
-*Next up.* The distribution of `meter_reading` (how skewed it is, zeros, outliers), how the meter types
-differ, patterns over time (by hour, weekday and season), and how energy use relates to `square_feet` and temperature.
+*Notebook section: "Step 2: Exploratory Data Analysis (EDA)"*
+
+**What we did**
+
+1. Loaded the Parquet cache and attached `site_id`, `primary_use` and `square_feet` to every reading
+   (checked that the merge didn't add rows).
+2. Looked at the target's distribution on the raw and `log1p` scales.
+3. Compared the four meter types, found the outlier series, checked for suspicious runs of zeros,
+   and plotted the hour, weekday and month cycles.
+4. Related usage to building size and outdoor temperature, and checked which time zone the weather timestamps are in.
+
+**Key findings**
+
+| Finding | Evidence | What we'll do about it |
+|---|---|---|
+| Target is extremely skewed | skewness 104.8 raw vs −0.28 after `log1p`; median 79, max 21.9M | Train on `log1p(y)` (Step 3) |
+| 9.3% of readings are exactly 0 | hot water is 0 for 27% of rows, electricity 4% | Separate real zeros from gaps |
+| One series dominates | building 1099 (steam) is **78% of all energy** in train | Harmless on the log scale; test clipping in Step 4 |
+| Site 0 electricity is broken early on | ~all zeros until **2016-05-20** | Candidate rows to drop, test in Step 4 |
+| Strong time cycles | electricity is lowest 3–4am, peaks ~2pm (+50%), ~20% lower at weekends, higher Jun–Sep | Hour / weekday / season features (Step 6) |
+| Size drives usage | corr(log sq ft, log mean electricity) = **0.77** | Use `log(square_feet)` in linear models |
+| Temperature effect depends on the meter | chilled water +0.43, steam −0.41, hot water −0.42, electricity ≈ 0 | `meter × temperature` interactions or per-meter models |
+| Weather timestamps look like UTC | temperature peaks at 19:00–23:00 at most sites (14:00 at sites 1, 5, 12) | Shift weather per site before merging (Step 6) |
+
+**Regression concepts revised**
+- Squared-error loss is dominated by the largest values, so a heavily skewed target should be transformed
+  (here `log1p`, which also matches the metric).
+- A linear model can't capture a non-monotonic pattern (the hour-of-day bump) from one numeric column.
+  It needs one-hot or cyclic (sin/cos) encodings. Trees learn it without help.
+- A linear relationship on log–log axes means using logs of both variables. The slope is an elasticity.
+- A single coefficient can hide opposite effects in subgroups (temperature for heating vs cooling meters),
+  which calls for interaction terms or separate models.
+- Not every zero is real. Missing data recorded as 0 biases the fit.
 
 ## Step 3 — Understand the metric ⬜
 
